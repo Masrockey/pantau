@@ -40,6 +40,11 @@ return [
         'timeout' => (int) env('GOOGLE_REVIEW_SCRAPER_TIMEOUT', 180),
     ],
 
+    'php_cli' => [
+        'binary' => env('PHP_CLI_BINARY'),
+        'prefix_args' => env('PHP_CLI_PREFIX_ARGS', ''),
+    ],
+
     'maptiler' => [
         'key' => env('VITE_MAPTILER_API_KEY', 'Ky456DhoOJH2nIXinbxJ'),
     ],

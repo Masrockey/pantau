@@ -319,43 +319,117 @@ class SyncReviewServerService
 
         $this->addLog($initialMessage, 'info');
 
-        $finder = new PhpExecutableFinder;
-        $phpBinary = $finder->find(false) ?: 'php';
-        if (str_contains(strtolower($phpBinary), 'apache') || str_contains(strtolower($phpBinary), 'httpd')) {
-            $phpBinary = 'php';
+        $isWindows = strtoupper(substr(PHP_OS, 0, 3)) === 'WIN';
+        $cmd = $this->buildBackgroundSyncCommand($target, $limit, $sort, $useProxy, $isWindows);
+
+        if ($isWindows) {
+            $process = popen($cmd, 'r');
+            if (is_resource($process)) {
+                pclose($process);
+            }
+        } else {
+            exec($cmd);
+        }
+    }
+
+    /**
+     * Resolve the PHP CLI binary and optional subcommand prefix args (e.g. FrankenPHP php-cli).
+     *
+     * @return array{binary: string, prefixArgs: array<int, string>}
+     */
+    public function resolvePhpCliCommandParts(): array
+    {
+        $configuredBinary = trim((string) config('services.php_cli.binary', ''));
+
+        if ($configuredBinary !== '') {
+            $isAbsolute = str_starts_with($configuredBinary, '/')
+                || str_starts_with($configuredBinary, '\\')
+                || preg_match('/^[A-Za-z]:[\\\\\/]/', $configuredBinary) === 1;
+
+            $binary = $isAbsolute ? $configuredBinary : base_path($configuredBinary);
+            $rawPrefix = trim((string) config('services.php_cli.prefix_args', ''));
+            $prefixArgs = $rawPrefix !== ''
+                ? (preg_split('/\s+/', $rawPrefix, -1, PREG_SPLIT_NO_EMPTY) ?: [])
+                : [];
+
+            return [
+                'binary' => $binary,
+                'prefixArgs' => $prefixArgs,
+            ];
         }
 
-        $artisanPath = base_path('artisan');
-        $logPath = storage_path('logs/sync-server.log');
+        $phpBinary = null;
 
+        if (defined('PHP_BINARY') && PHP_BINARY !== '' && is_file(PHP_BINARY)) {
+            $lowerBinary = strtolower(basename(PHP_BINARY));
+            if (
+                ! str_contains($lowerBinary, 'apache')
+                && ! str_contains($lowerBinary, 'httpd')
+                && ! str_contains($lowerBinary, 'fpm')
+                && ! str_contains($lowerBinary, 'cgi')
+            ) {
+                $phpBinary = PHP_BINARY;
+            }
+        }
+
+        if ($phpBinary === null) {
+            $finder = new PhpExecutableFinder;
+            $phpBinary = $finder->find(false) ?: 'php';
+            if (str_contains(strtolower($phpBinary), 'apache') || str_contains(strtolower($phpBinary), 'httpd')) {
+                $phpBinary = 'php';
+            }
+        }
+
+        return [
+            'binary' => $phpBinary,
+            'prefixArgs' => [],
+        ];
+    }
+
+    /**
+     * Build the OS-specific background command for executing reviews:sync-server.
+     */
+    public function buildBackgroundSyncCommand(
+        string $target,
+        int $limit,
+        string $sort,
+        bool $useProxy,
+        ?bool $isWindows = null
+    ): string {
+        $isWindows ??= strtoupper(substr(PHP_OS, 0, 3)) === 'WIN';
+
+        $cliParts = $this->resolvePhpCliCommandParts();
+        $escapedCommandParts = array_merge(
+            [escapeshellarg($cliParts['binary'])],
+            array_map(fn (string $arg): string => escapeshellarg($arg), $cliParts['prefixArgs']),
+            [escapeshellarg(base_path('artisan'))],
+        );
+
+        $commandHead = implode(' ', $escapedCommandParts);
         $proxyFlag = $useProxy ? '--proxy' : '--no-proxy';
         $targetArg = escapeshellarg($target);
         $sortArg = escapeshellarg($sort);
 
-        if (strtoupper(substr(PHP_OS, 0, 3)) === 'WIN') {
-            $cmd = sprintf(
-                'start /B "" %s %s reviews:sync-server --target=%s --limit=%d --sort=%s %s',
-                escapeshellarg($phpBinary),
-                escapeshellarg($artisanPath),
+        if ($isWindows) {
+            return sprintf(
+                'start /B "" %s reviews:sync-server --target=%s --limit=%d --sort=%s %s',
+                $commandHead,
                 $targetArg,
                 $limit,
                 $sortArg,
                 $proxyFlag
             );
-            pclose(popen($cmd, 'r'));
-        } else {
-            $cmd = sprintf(
-                'nohup %s %s reviews:sync-server --target=%s --limit=%d --sort=%s %s >> %s 2>&1 &',
-                escapeshellarg($phpBinary),
-                escapeshellarg($artisanPath),
-                $targetArg,
-                $limit,
-                $sortArg,
-                $proxyFlag,
-                escapeshellarg($logPath)
-            );
-            exec($cmd);
         }
+
+        return sprintf(
+            'nohup %s reviews:sync-server --target=%s --limit=%d --sort=%s %s >> %s 2>&1 &',
+            $commandHead,
+            $targetArg,
+            $limit,
+            $sortArg,
+            $proxyFlag,
+            escapeshellarg(storage_path('logs/sync-server.log'))
+        );
     }
 
     /**

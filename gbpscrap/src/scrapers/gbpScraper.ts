@@ -2125,6 +2125,31 @@ export class GBPScraper {
   }
 
   /**
+   * Build Playwright launch options with optional system Chrome/Edge executable fallback for standalone mode.
+   */
+  private static getBrowserLaunchOptions(language: string): Record<string, any> {
+    const launchOptions: Record<string, any> = {
+      args: [
+        '--no-sandbox',
+        '--disable-setuid-sandbox',
+        '--disable-dev-shm-usage',
+        '--disable-blink-features=AutomationControlled',
+        '--ignore-certificate-errors',
+        '--ignore-ssl-errors',
+        `--lang=${language.toLowerCase()}`,
+      ],
+    };
+
+    if (config.browserExecutablePath) {
+      launchOptions.executablePath = config.browserExecutablePath;
+    } else if (config.browserChannel) {
+      launchOptions.channel = config.browserChannel;
+    }
+
+    return launchOptions;
+  }
+
+  /**
    * Scrape Google Business Profile details (supports single or multiple targets)
    */
   public static async scrapeProfile(options: ScrapeOptions): Promise<{ data: GBPProfile; results: GBPProfile[] }> {
@@ -2159,17 +2184,7 @@ export class GBPScraper {
         navigationTimeoutSecs: config.navigationTimeoutSecs,
         requestHandlerTimeoutSecs: 120,
         launchContext: {
-          launchOptions: {
-            args: [
-              '--no-sandbox',
-              '--disable-setuid-sandbox',
-              '--disable-dev-shm-usage',
-              '--disable-blink-features=AutomationControlled',
-              '--ignore-certificate-errors',
-              '--ignore-ssl-errors',
-              `--lang=${(options.language || options.hl || 'id').toLowerCase()}`,
-            ],
-          },
+          launchOptions: GBPScraper.getBrowserLaunchOptions(options.language || options.hl || 'id'),
           userAgent:
             'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
         },
@@ -2285,17 +2300,7 @@ export class GBPScraper {
         navigationTimeoutSecs: config.navigationTimeoutSecs,
         requestHandlerTimeoutSecs: 240,
         launchContext: {
-          launchOptions: {
-            args: [
-              '--no-sandbox',
-              '--disable-setuid-sandbox',
-              '--disable-dev-shm-usage',
-              '--disable-blink-features=AutomationControlled',
-              '--ignore-certificate-errors',
-              '--ignore-ssl-errors',
-              `--lang=${(options.language || options.hl || 'id').toLowerCase()}`,
-            ],
-          },
+          launchOptions: GBPScraper.getBrowserLaunchOptions(options.language || options.hl || 'id'),
           userAgent:
             'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
         },
@@ -2442,17 +2447,7 @@ export class GBPScraper {
         navigationTimeoutSecs: config.navigationTimeoutSecs,
         requestHandlerTimeoutSecs: 300,
         launchContext: {
-          launchOptions: {
-            args: [
-              '--no-sandbox',
-              '--disable-setuid-sandbox',
-              '--disable-dev-shm-usage',
-              '--disable-blink-features=AutomationControlled',
-              '--ignore-certificate-errors',
-              '--ignore-ssl-errors',
-              `--lang=${(options.language || options.hl || 'id').toLowerCase()}`,
-            ],
-          },
+          launchOptions: GBPScraper.getBrowserLaunchOptions(options.language || options.hl || 'id'),
           userAgent:
             'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
         },

@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module';
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import swagger from '@fastify/swagger';
@@ -5,14 +6,16 @@ import swaggerUi from '@fastify/swagger-ui';
 import { config } from './config.js';
 import { scrapeRoutes } from './routes/scrapeRoutes.js';
 
-async function bootstrap() {
-  const fastify = Fastify({
-    ajv: {
-      customOptions: {
-        strict: false,
-      },
-    },
-    logger: {
+function resolveLoggerConfig() {
+  if (process.env.NODE_ENV === 'production') {
+    return { level: 'info' };
+  }
+
+  try {
+    const require = createRequire(import.meta.url);
+    require.resolve('pino-pretty');
+
+    return {
       level: 'info',
       transport: {
         target: 'pino-pretty',
@@ -22,7 +25,20 @@ async function bootstrap() {
           ignore: 'pid,hostname',
         },
       },
+    };
+  } catch {
+    return { level: 'info' };
+  }
+}
+
+async function bootstrap() {
+  const fastify = Fastify({
+    ajv: {
+      customOptions: {
+        strict: false,
+      },
     },
+    logger: resolveLoggerConfig(),
   });
 
   // Enable CORS
@@ -116,6 +132,22 @@ async function bootstrap() {
     fastify.log.info(`Server running at http://${config.host}:${config.port}`);
     fastify.log.info(`OpenAPI Swagger UI available at http://localhost:${config.port}/docs`);
     fastify.log.info(`OpenAPI JSON spec available at http://localhost:${config.port}/openapi.json`);
+
+    const shutdown = async (signal: string) => {
+      fastify.log.info(`Received ${signal}, shutting down gracefully...`);
+      try {
+        await fastify.close();
+      } finally {
+        process.exit(0);
+      }
+    };
+
+    process.once('SIGINT', () => {
+      void shutdown('SIGINT');
+    });
+    process.once('SIGTERM', () => {
+      void shutdown('SIGTERM');
+    });
   } catch (err) {
     fastify.log.error(err);
     process.exit(1);

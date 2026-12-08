@@ -16,6 +16,8 @@ cookies.json
 .DS_Store
 .env
 .env.backup
+.sqlite
+databse.sqlite
 .env.production
 .phpactor.json
 .phpunit.result.cache
@@ -53,3 +55,11 @@ node_modules/
 /gbpscrap/.env
 /gbpscrap/*.log
 *cookie*.json
+
+# NativePHP & portable builds
+/dist/
+/extras/
+/nativephp/electron/dist/
+/nativephp/electron/out/
+/nativephp/electron/node_modules/
+database/nativephp.sqlite*
