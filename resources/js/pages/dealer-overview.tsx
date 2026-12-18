@@ -13,6 +13,11 @@ interface DealerOverviewPageProps {
     summary: DealerOverviewSummary | null;
     availableMonths: string[];
     activeMonth: string | null;
+    startDate?: string | null;
+    endDate?: string | null;
+    activeRangeLabel?: string | null;
+    isDateRangeActive?: boolean;
+    supportsDateRange?: boolean;
     selectedDealerId: string;
     availableTypeDealers?: string[];
     selectedTypeDealers?: string[];
@@ -25,6 +30,11 @@ export default function DealerOverviewPage({
     summary = null,
     availableMonths = [],
     activeMonth = null,
+    startDate = null,
+    endDate = null,
+    activeRangeLabel = null,
+    isDateRangeActive = false,
+    supportsDateRange = false,
     selectedDealerId = '',
     availableTypeDealers = [],
     selectedTypeDealers = [],
@@ -38,6 +48,11 @@ export default function DealerOverviewPage({
                     summary={summary}
                     availableMonths={availableMonths}
                     activeMonth={activeMonth}
+                    startDate={startDate}
+                    endDate={endDate}
+                    activeRangeLabel={activeRangeLabel}
+                    isDateRangeActive={isDateRangeActive}
+                    supportsDateRange={supportsDateRange}
                     selectedDealerId={selectedDealerId}
                     availableTypeDealers={availableTypeDealers}
                     selectedTypeDealers={selectedTypeDealers}

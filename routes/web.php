@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\DailyReportController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DealerController;
 use App\Http\Controllers\DealerOverviewController;
@@ -19,6 +20,7 @@ Route::middleware(['auth'])->group(function () {
     Route::get('dashboard', [DashboardController::class, 'index'])->name('dashboard');
     Route::get('monitoring-feedback', [MonitoringFeedbackController::class, 'index'])->name('monitoring-feedback.index');
     Route::get('dealer-overview', [DealerOverviewController::class, 'index'])->name('dealer-overview.index');
+    Route::get('daily-report', [DailyReportController::class, 'index'])->name('daily-report.index');
     Route::get('gmb-cluster', [GmbClusterController::class, 'index'])->name('gmb-cluster.index');
     Route::get('rating-simulasi', [RatingSimulationController::class, 'index'])->name('rating-simulasi.index');
 

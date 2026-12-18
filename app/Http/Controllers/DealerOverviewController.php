@@ -20,7 +20,11 @@ class DealerOverviewController extends Controller
         $isGlobal = $user?->hasGlobalAccess() ?? false;
         $dealerScopeId = ! $isGlobal ? $user?->dealer_id : ($request->filled('dealer_id') ? $request->integer('dealer_id') : null);
 
+        $supportsDateRange = ! (bool) config('nativephp-internal.running', false);
+
         $selectedMonth = $request->string('month')->trim()->value();
+        $startDateParam = $supportsDateRange ? $request->string('start_date')->trim()->value() : '';
+        $endDateParam = $supportsDateRange ? $request->string('end_date')->trim()->value() : '';
 
         $availableMonths = Review::query()
             ->selectRaw('substr(tanggal_publish_review, 1, 7) as ym')
@@ -38,22 +42,64 @@ class DealerOverviewController extends Controller
             array_unshift($availableMonths, $currentMonth);
         }
 
-        $isAllTime = ($selectedMonth === 'all');
+        $isAllTime = ($selectedMonth === 'all' || ($supportsDateRange && $startDateParam === 'all'));
+        $startDate = null;
+        $endDate = null;
+        $activeRangeLabel = null;
+        $isDateRangeActive = false;
+        $activeMonth = $currentMonth;
+        $monthlyReviewsQuery = Review::query();
 
         if ($isAllTime) {
             $activeMonth = 'all';
+            $activeRangeLabel = $supportsDateRange ? 'All Tanggal' : null;
             $monthlyReviewsQuery = Review::query();
-        } else {
+        } elseif ($supportsDateRange && ($startDateParam !== '' || $endDateParam !== '')) {
+            try {
+                $rawStart = $startDateParam !== '' ? $startDateParam : $endDateParam;
+                $rawEnd = $endDateParam !== '' ? $endDateParam : $startDateParam;
+                $startDate = Carbon::parse($rawStart)->toDateString();
+                $endDate = Carbon::parse($rawEnd)->toDateString();
+
+                if ($startDate > $endDate) {
+                    [$startDate, $endDate] = [$endDate, $startDate];
+                }
+
+                $startCarbon = Carbon::parse($startDate);
+                $endCarbon = Carbon::parse($endDate);
+                $activeRangeLabel = $startDate === $endDate
+                    ? $startCarbon->translatedFormat('d M Y')
+                    : $startCarbon->translatedFormat('d M Y').' - '.$endCarbon->translatedFormat('d M Y');
+                $activeMonth = substr($startDate, 0, 7);
+                $isDateRangeActive = true;
+
+                $monthlyReviewsQuery = Review::query()
+                    ->whereBetween('tanggal_publish_review', [$startDate, $endDate.' 23:59:59']);
+            } catch (\Throwable) {
+                $startDate = null;
+                $endDate = null;
+                $activeRangeLabel = null;
+                $isDateRangeActive = false;
+            }
+        }
+
+        if (! $isAllTime && ! $isDateRangeActive) {
             $activeMonth = ($selectedMonth !== '' && in_array($selectedMonth, $availableMonths, true))
                 ? $selectedMonth
                 : (in_array($currentMonth, $availableMonths, true) ? $currentMonth : ($availableMonths[0] ?? $currentMonth));
 
             $monthCarbon = Carbon::parse($activeMonth.'-01');
             $startOfMonth = $monthCarbon->copy()->startOfMonth()->toDateString();
-            $endOfMonth = $monthCarbon->copy()->endOfMonth()->toDateString().' 23:59:59';
+            $endOfMonth = $monthCarbon->copy()->endOfMonth()->toDateString();
 
             $monthlyReviewsQuery = Review::query()
-                ->whereBetween('tanggal_publish_review', [$startOfMonth, $endOfMonth]);
+                ->whereBetween('tanggal_publish_review', [$startOfMonth, $endOfMonth.' 23:59:59']);
+
+            if ($supportsDateRange) {
+                $startDate = $startOfMonth;
+                $endDate = $endOfMonth;
+                $activeRangeLabel = $monthCarbon->translatedFormat('F Y');
+            }
         }
 
         $overviewDealersQuery = Dealer::query()
@@ -203,11 +249,16 @@ class DealerOverviewController extends Controller
             'summary' => $overviewSummary,
             'availableMonths' => $availableMonths,
             'activeMonth' => $activeMonth,
+            'startDate' => $startDate,
+            'endDate' => $endDate,
+            'activeRangeLabel' => $activeRangeLabel,
+            'isDateRangeActive' => $isDateRangeActive,
+            'supportsDateRange' => $supportsDateRange,
             'selectedDealerId' => $dealerScopeId ? (string) $dealerScopeId : '',
             'availableTypeDealers' => $availableTypeDealers,
             'selectedTypeDealers' => $selectedTypeDealers,
             'isGlobal' => $isGlobal,
-            'userRole' => $user?->role?->value ?? (string) ($user?->role ?? ''),
+            'userRole' => $user?->role->value ?? '',
         ]);
     }
 }

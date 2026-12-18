@@ -1,5 +1,5 @@
 import { Link, usePage } from '@inertiajs/react';
-import { Activity, BarChart3, Building2, Calculator, Compass, LayoutGrid, RefreshCw, Share2, Star, UserCircle, Users } from 'lucide-react';
+import { Activity, BarChart3, Building2, Calculator, ClipboardList, Compass, LayoutGrid, RefreshCw, Share2, Star, UserCircle, Users } from 'lucide-react';
 import AppLogo from '@/components/app-logo';
 import { NavFooter } from '@/components/nav-footer';
 import { NavMain } from '@/components/nav-main';
@@ -14,6 +14,7 @@ import {
     SidebarMenuItem,
 } from '@/components/ui/sidebar';
 import { dashboard } from '@/routes';
+import dailyReportRoute from '@/routes/daily-report';
 import dealerOverviewRoute from '@/routes/dealer-overview';
 import dealers from '@/routes/dealers';
 import gmbClusterRoute from '@/routes/gmb-cluster';
@@ -41,6 +42,11 @@ const gbpNavItems: NavItem[] = [
         title: 'Dealer Overview',
         href: dealerOverviewRoute.index(),
         icon: BarChart3,
+    },
+    {
+        title: 'Daily Report',
+        href: dailyReportRoute.index(),
+        icon: ClipboardList,
     },
     {
         title: 'GMB Cluster',

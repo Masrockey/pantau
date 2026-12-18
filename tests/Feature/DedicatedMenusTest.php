@@ -288,6 +288,123 @@ test('dealer overview handles all month filter', function () {
         );
 });
 
+test('dealer overview supports custom date range filter on web', function () {
+    config(['nativephp-internal.running' => false]);
+
+    $user = User::factory()->superAdmin()->create();
+    $dealer = Dealer::factory()->create([
+        'nama_dealer' => 'Dealer Web Date Range',
+        'star_rate' => 4.8,
+        'total_review' => 100,
+    ]);
+
+    Review::factory()->create([
+        'dealer_id' => $dealer->id,
+        'tanggal_publish_review' => '2026-08-31',
+        'star_rate' => 3,
+        'respon_from_owner' => false,
+    ]);
+    Review::factory()->create([
+        'dealer_id' => $dealer->id,
+        'tanggal_publish_review' => '2026-09-05',
+        'star_rate' => 5,
+        'respon_from_owner' => true,
+    ]);
+    Review::factory()->create([
+        'dealer_id' => $dealer->id,
+        'tanggal_publish_review' => '2026-09-25',
+        'star_rate' => 4,
+        'respon_from_owner' => false,
+    ]);
+
+    $response = $this->actingAs($user)->get(route('dealer-overview.index', [
+        'start_date' => '2026-09-01',
+        'end_date' => '2026-09-15',
+    ]));
+
+    $response->assertOk()
+        ->assertInertia(fn (AssertableInertia $page) => $page
+            ->component('dealer-overview')
+            ->where('supportsDateRange', true)
+            ->where('isDateRangeActive', true)
+            ->where('startDate', '2026-09-01')
+            ->where('endDate', '2026-09-15')
+            ->has('activeRangeLabel')
+            ->where('dealers.0.review_monthly', 1)
+            ->where('summary.review_monthly', 1)
+        );
+
+    $swappedResponse = $this->actingAs($user)->get(route('dealer-overview.index', [
+        'start_date' => '2026-09-15',
+        'end_date' => '2026-09-01',
+    ]));
+
+    $swappedResponse->assertOk()
+        ->assertInertia(fn (AssertableInertia $page) => $page
+            ->component('dealer-overview')
+            ->where('isDateRangeActive', true)
+            ->where('startDate', '2026-09-01')
+            ->where('endDate', '2026-09-15')
+            ->where('dealers.0.review_monthly', 1)
+        );
+
+    $invalidResponse = $this->actingAs($user)->get(route('dealer-overview.index', [
+        'start_date' => 'not-a-valid-date',
+        'month' => '2026-09',
+    ]));
+
+    $invalidResponse->assertOk()
+        ->assertInertia(fn (AssertableInertia $page) => $page
+            ->component('dealer-overview')
+            ->where('supportsDateRange', true)
+            ->where('isDateRangeActive', false)
+            ->where('activeMonth', '2026-09')
+            ->where('dealers.0.review_monthly', 2)
+        );
+});
+
+test('dealer overview disables date range filter when running in native desktop mode', function () {
+    config(['nativephp-internal.running' => true]);
+
+    $user = User::factory()->superAdmin()->create();
+    $dealer = Dealer::factory()->create([
+        'nama_dealer' => 'Dealer Native Mode',
+        'star_rate' => 4.7,
+        'total_review' => 90,
+    ]);
+
+    Review::factory()->create([
+        'dealer_id' => $dealer->id,
+        'tanggal_publish_review' => '2026-09-05',
+        'star_rate' => 5,
+        'respon_from_owner' => true,
+    ]);
+    Review::factory()->create([
+        'dealer_id' => $dealer->id,
+        'tanggal_publish_review' => '2026-09-25',
+        'star_rate' => 4,
+        'respon_from_owner' => false,
+    ]);
+
+    $response = $this->actingAs($user)->get(route('dealer-overview.index', [
+        'month' => '2026-09',
+        'start_date' => '2026-09-01',
+        'end_date' => '2026-09-10',
+    ]));
+
+    $response->assertOk()
+        ->assertInertia(fn (AssertableInertia $page) => $page
+            ->component('dealer-overview')
+            ->where('supportsDateRange', false)
+            ->where('isDateRangeActive', false)
+            ->where('startDate', null)
+            ->where('endDate', null)
+            ->where('activeMonth', '2026-09')
+            ->where('dealers.0.review_monthly', 2)
+            ->where('summary.review_monthly', 2)
+        );
+});
+
 test('dealer overview includes type_dealer and supports multi-select type_dealer filter', function () {
     $user = User::factory()->superAdmin()->create();
     $dealerH1 = Dealer::factory()->create([
