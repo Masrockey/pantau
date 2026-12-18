@@ -3,6 +3,8 @@
 use App\Models\Dealer;
 use App\Models\Review;
 use App\Models\User;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Support\Facades\DB;
 use Inertia\Testing\AssertableInertia;
 
 test('guests are redirected to login when visiting daily report', function () {
@@ -249,6 +251,9 @@ test('daily report supports dealer_id and type_dealer filters', function () {
             ->where('selectedTypeDealers', ['H1', '__empty__'])
             ->where('totalFilteredDealers', 2)
             ->where('hasEmptyTypeDealer', true)
+            ->where('h123.dealer_count', 1)
+            ->where('h123.rating_gmb', 4.5)
+            ->where('h123.below_target_count', 1)
             ->has('dealersBelowTarget', 2)
             ->where('dealersBelowTarget.0.id', $dealerEmpty->id)
             ->where('dealersBelowTarget.1.id', $dealerH1->id)
@@ -297,4 +302,25 @@ test('dealer user is locked to their own dealer on daily report', function () {
             ->has('dealersBelowTarget', 1)
             ->where('dealersBelowTarget.0.id', $dealerA->id)
         );
+});
+
+test('daily report distinct type_dealer query does not retain nama_dealer in order by clause', function () {
+    $user = User::factory()->superAdmin()->create();
+    Dealer::factory()->create(['type_dealer' => 'H123']);
+    Dealer::factory()->create(['type_dealer' => 'H23']);
+
+    $distinctQueries = [];
+    DB::listen(function (QueryExecuted $query) use (&$distinctQueries): void {
+        if (str_contains(strtolower($query->sql), 'distinct') && str_contains(strtolower($query->sql), 'type_dealer')) {
+            $distinctQueries[] = strtolower($query->sql);
+        }
+    });
+
+    $this->actingAs($user)->get(route('daily-report.index'))->assertOk();
+
+    expect($distinctQueries)->not->toBeEmpty();
+    foreach ($distinctQueries as $sql) {
+        expect($sql)->not->toContain('nama_dealer')
+            ->and($sql)->toContain('type_dealer');
+    }
 });

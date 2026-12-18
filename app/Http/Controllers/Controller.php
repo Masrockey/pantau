@@ -19,7 +19,7 @@ abstract class Controller
             ->whereNotNull('type_dealer')
             ->where('type_dealer', '!=', '')
             ->distinct()
-            ->orderBy('type_dealer')
+            ->reorder('type_dealer')
             ->pluck('type_dealer')
             ->map(fn (mixed $type): string => (string) $type)
             ->values()

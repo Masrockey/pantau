@@ -344,7 +344,7 @@ export default function DailyReportPage({
 
         for (const dealer of dealersBelowTarget) {
             const normalizedType = (dealer.type_dealer ?? '').trim().toUpperCase();
-            if (normalizedType === 'H123') {
+            if (normalizedType === 'H123' || normalizedType === 'H1') {
                 h123List.push(dealer);
             } else if (normalizedType === 'H23' || normalizedType === 'H2') {
                 h23List.push(dealer);

@@ -162,10 +162,10 @@ class DailyReportController extends Controller
         }
 
         $h123Dealers = $dealers->filter(
-            fn (Dealer $dealer): bool => strtoupper(trim((string) $dealer->type_dealer)) === 'H123',
+            fn (Dealer $dealer): bool => in_array(strtoupper(trim((string) $dealer->type_dealer)), ['H123', 'H1'], true),
         );
         $h23Dealers = $dealers->filter(
-            fn (Dealer $dealer): bool => strtoupper(trim((string) $dealer->type_dealer)) === 'H23',
+            fn (Dealer $dealer): bool => in_array(strtoupper(trim((string) $dealer->type_dealer)), ['H23', 'H2'], true),
         );
 
         $h123Summary = $this->summarizeGroup($h123Dealers, $reviewStatsByDealer);
