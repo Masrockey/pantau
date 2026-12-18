@@ -191,3 +191,100 @@ test('can import reviews from real xlsx binary spreadsheet', function (): void {
         'star_rate' => 5.0,
     ]);
 });
+
+test('distinct reviews with unique google_review_url are never dropped even with matching text or reviewer name', function (): void {
+    $user = User::factory()->create();
+    $dealer = Dealer::factory()->create(['kode_dealer' => 'DLR901']);
+
+    $csvContent = "Kode Dealer,Nama Reviewer,Tanggal Review,Star Rate,Review,Respon From Owner,Tanggal Respon,Respon,Google Review URL\n"
+        ."DLR901,Ahmad,2026-09-01,5,\"Pelayanan sangat baik\",Tidak,,,https://maps.google.com/rev-1\n"
+        ."DLR901,Budi,2026-09-02,5,\"Pelayanan sangat baik\",Tidak,,,https://maps.google.com/rev-2\n"
+        ."DLR901,Ahmad,2026-09-10,4,\"Ulasan kunjungan kedua\",Tidak,,,https://maps.google.com/rev-3\n"
+        ."DLR901,Ahmad,2026-09-10,5,\"Ulasan layanan bengkel\",Tidak,,,https://maps.google.com/rev-4\n";
+
+    $file = UploadedFile::fake()->createWithContent('unique_urls.csv', $csvContent);
+
+    $response = $this->actingAs($user)->post(route('reviews.import'), [
+        'file' => $file,
+        'update_existing' => true,
+    ]);
+
+    $response->assertRedirect(route('reviews.index'));
+    expect(Review::where('dealer_id', $dealer->id)->count())->toBe(4);
+});
+
+test('in-file duplicates with identical google_review_url update queued insert or count as skipped', function (): void {
+    $dealerUpdate = Dealer::factory()->create(['kode_dealer' => 'DLR902']);
+    $dealerSkip = Dealer::factory()->create(['kode_dealer' => 'DLR903']);
+    $excelService = app(ReviewExcelService::class);
+
+    $updateCsv = "Kode Dealer,Nama Reviewer,Tanggal Review,Star Rate,Review,Respon From Owner,Tanggal Respon,Respon,Google Review URL\n"
+        ."DLR902,Siti,2026-09-05,4,\"Komentar awal\",Tidak,,,https://maps.google.com/dup-1\n"
+        ."DLR902,Siti Aminah,2026-09-05,5,\"Komentar diperbarui\",Ya,2026-09-06,\"Terima kasih!\",https://maps.google.com/dup-1\n";
+
+    $updateFile = UploadedFile::fake()->createWithContent('dup_update.csv', $updateCsv);
+    $updateResult = $excelService->import($updateFile, true);
+
+    expect($updateResult)
+        ->toMatchArray([
+            'imported' => 1,
+            'updated' => 1,
+            'skipped' => 0,
+            'total' => 2,
+        ])
+        ->and(Review::where('dealer_id', $dealerUpdate->id)->count())->toBe(1);
+
+    $saved = Review::where('dealer_id', $dealerUpdate->id)->firstOrFail();
+    expect($saved->nama_reviewer)->toBe('Siti Aminah')
+        ->and((float) $saved->star_rate)->toBe(5.0)
+        ->and($saved->review)->toBe('Komentar diperbarui')
+        ->and((bool) $saved->respon_from_owner)->toBeTrue()
+        ->and($saved->respon)->toBe('Terima kasih!');
+
+    $skipCsv = "Kode Dealer,Nama Reviewer,Tanggal Review,Star Rate,Review,Respon From Owner,Tanggal Respon,Respon,Google Review URL\n"
+        ."DLR903,Rina,2026-09-05,5,\"Pertama\",Tidak,,,https://maps.google.com/dup-2\n"
+        ."DLR903,Rina,2026-09-05,4,\"Duplikat dilewati\",Tidak,,,https://maps.google.com/dup-2\n";
+
+    $skipFile = UploadedFile::fake()->createWithContent('dup_skip.csv', $skipCsv);
+    $skipResult = $excelService->import($skipFile, false);
+
+    expect($skipResult)
+        ->toMatchArray([
+            'imported' => 1,
+            'updated' => 0,
+            'skipped' => 1,
+            'total' => 1,
+        ])
+        ->and(Review::where('dealer_id', $dealerSkip->id)->count())->toBe(1);
+});
+
+test('import backfills google_review_url on existing url-less review matched by reviewer name and date', function (): void {
+    $dealer = Dealer::factory()->create(['kode_dealer' => 'DLR904']);
+    $existing = Review::factory()->create([
+        'dealer_id' => $dealer->id,
+        'nama_reviewer' => 'Dewi Lestari',
+        'tanggal_publish_review' => '2026-09-12',
+        'star_rate' => 4.0,
+        'review' => 'Ulasan awal tanpa URL',
+        'respon_from_owner' => false,
+        'google_review_url' => null,
+    ]);
+
+    $csv = "Kode Dealer,Nama Reviewer,Tanggal Review,Star Rate,Review,Respon From Owner,Tanggal Respon,Respon,Google Review URL\n"
+        ."DLR904,Dewi Lestari,2026-09-12,5,\"Ulasan lengkap\",Ya,2026-09-13,\"Terima kasih\",https://maps.google.com/backfilled-url\n";
+
+    $file = UploadedFile::fake()->createWithContent('backfill.csv', $csv);
+    $result = app(ReviewExcelService::class)->import($file, true);
+
+    expect($result)
+        ->toMatchArray([
+            'imported' => 0,
+            'updated' => 1,
+            'skipped' => 0,
+        ]);
+
+    $existing->refresh();
+    expect($existing->google_review_url)->toBe('https://maps.google.com/backfilled-url')
+        ->and((float) $existing->star_rate)->toBe(5.0)
+        ->and(Review::where('dealer_id', $dealer->id)->count())->toBe(1);
+});

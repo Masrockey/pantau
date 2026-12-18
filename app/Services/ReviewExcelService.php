@@ -16,7 +16,7 @@ class ReviewExcelService
     /**
      * Parse and import review records from an uploaded Excel or CSV file.
      *
-     * @return array{imported: int, updated: int, total: int, errors: array<int, string>}
+     * @return array{imported: int, updated: int, skipped: int, total: int, errors: array<int, string>}
      */
     public function import(UploadedFile $file, bool $updateExisting = true, ?int $scopedDealerId = null): array
     {
@@ -79,36 +79,35 @@ class ReviewExcelService
 
         $existingReviews = $reviewsQuery->get();
 
+        $anonymousNames = ['pengguna google', 'google user', 'a google user', 'anonymous', 'google customer', 'pelanggan google'];
+
         $existingByUrl = [];
+        $existingByNameDateNoUrl = [];
         $existingByNameDate = [];
-        $existingByName = [];
-        $existingByTextHash = [];
+        $existingByAnonDateText = [];
 
         foreach ($existingReviews as $rev) {
             $dId = (int) $rev->dealer_id;
+            $existingUrl = trim((string) ($rev->google_review_url ?? ''));
 
-            if ($rev->google_review_url) {
-                $existingByUrl[$dId][trim((string) $rev->google_review_url)] = $rev;
+            if ($existingUrl !== '') {
+                $existingByUrl[$dId][$existingUrl] = $rev;
             }
 
             $cleanName = mb_strtolower(trim((string) ($rev->nama_reviewer ?? '')));
-            $pubDate = $rev->tanggal_publish_review
-                ? ($rev->tanggal_publish_review instanceof Carbon
-                    ? $rev->tanggal_publish_review->format('Y-m-d')
-                    : Carbon::parse($rev->tanggal_publish_review)->format('Y-m-d'))
-                : '';
+            $pubDate = $rev->tanggal_publish_review->format('Y-m-d');
+            $revText = trim((string) ($rev->review ?? ''));
+            $isExistingAnon = $cleanName === '' || in_array($cleanName, $anonymousNames, true);
 
-            if ($cleanName !== '') {
-                if ($pubDate !== '') {
-                    $existingByNameDate[$dId][$cleanName.'|'.$pubDate] = $rev;
-                }
-                if (! isset($existingByName[$dId][$cleanName])) {
-                    $existingByName[$dId][$cleanName] = $rev;
+            if (! $isExistingAnon) {
+                $existingByNameDate[$dId][$cleanName.'|'.$pubDate] = $rev;
+                if ($existingUrl === '') {
+                    $existingByNameDateNoUrl[$dId][$cleanName.'|'.$pubDate] = $rev;
                 }
             }
 
-            if ($rev->review && mb_strlen($rev->review) >= 8) {
-                $existingByTextHash[$dId][md5($rev->review)] = $rev;
+            if ($existingUrl === '' && $isExistingAnon && $revText !== '') {
+                $existingByAnonDateText[$dId][$pubDate.'|'.md5($revText)] = $rev;
             }
         }
 
@@ -116,6 +115,7 @@ class ReviewExcelService
         $toUpdate = [];
         $imported = 0;
         $updated = 0;
+        $skipped = 0;
         $errors = [];
         $affectedDealerIds = [];
         $now = now()->toDateTimeString();
@@ -218,51 +218,40 @@ class ReviewExcelService
             }
 
             $cleanName = mb_strtolower($namaReviewer);
-            $isAnonymous = in_array(
-                $cleanName,
-                ['pengguna google', 'google user', 'a google user', 'anonymous', 'google customer', 'pelanggan google'],
-                true
-            );
+            $isAnonymous = in_array($cleanName, $anonymousNames, true);
+            $nameDateKey = $cleanName.'|'.$publishDate;
 
-            // In-memory matching (O(1) hash lookups, zero SQL queries)
+            // Precise in-memory matching (O(1) hash lookups, zero SQL queries)
             $matched = null;
 
-            // 1. Match by google_review_url if provided
-            if ($googleReviewUrl !== '' && isset($existingByUrl[$dId][$googleReviewUrl])) {
-                $matched = $existingByUrl[$dId][$googleReviewUrl];
+            if ($googleReviewUrl !== '') {
+                if (isset($existingByUrl[$dId][$googleReviewUrl])) {
+                    $matched = $existingByUrl[$dId][$googleReviewUrl];
+                } elseif (! $isAnonymous && isset($existingByNameDateNoUrl[$dId][$nameDateKey])) {
+                    $matched = $existingByNameDateNoUrl[$dId][$nameDateKey];
+                }
+            } else {
+                if (! $isAnonymous && isset($existingByNameDate[$dId][$nameDateKey])) {
+                    $matched = $existingByNameDate[$dId][$nameDateKey];
+                } elseif ($isAnonymous && $reviewText !== '' && isset($existingByAnonDateText[$dId][$publishDate.'|'.md5($reviewText)])) {
+                    $matched = $existingByAnonDateText[$dId][$publishDate.'|'.md5($reviewText)];
+                }
             }
 
-            // 2. Match by author and publish date
-            if (! $matched && ! $isAnonymous && isset($existingByNameDate[$dId][$cleanName.'|'.$publishDate])) {
-                $matched = $existingByNameDate[$dId][$cleanName.'|'.$publishDate];
-            }
-
-            // 3. Match by author name on same dealer
-            if (! $matched && ! $isAnonymous && isset($existingByName[$dId][$cleanName])) {
-                $matched = $existingByName[$dId][$cleanName];
-            }
-
-            // 4. Match by review text if non-empty
-            if (! $matched && $reviewText !== '' && mb_strlen($reviewText) >= 8 && isset($existingByTextHash[$dId][md5($reviewText)])) {
-                $matched = $existingByTextHash[$dId][md5($reviewText)];
-            }
-
-            if ($matched) {
-                if ($updateExisting) {
-                    $existingPubDate = $matched->tanggal_publish_review instanceof Carbon
-                        ? $matched->tanggal_publish_review->format('Y-m-d')
-                        : (string) $matched->tanggal_publish_review;
-                    $existingRespDate = $matched->tanggal_respon instanceof Carbon
-                        ? $matched->tanggal_respon->format('Y-m-d')
-                        : (string) $matched->tanggal_respon;
+            if ($matched !== null) {
+                if (! $updateExisting) {
+                    $skipped++;
+                } elseif ($matched instanceof Review) {
+                    $existingPubDate = $matched->tanggal_publish_review->format('Y-m-d');
+                    $existingRespDate = $matched->tanggal_respon?->format('Y-m-d') ?? '';
 
                     $starChanged = abs((float) $matched->star_rate - $starRate) > 0.01;
                     $responChanged = (bool) $matched->respon_from_owner !== $hasOwnerResponse;
                     $textChanged = $reviewText !== '' && $reviewText !== (string) $matched->review;
                     $replyChanged = $hasOwnerResponse && $responText !== '' && $responText !== (string) $matched->respon;
-                    $dateChanged = $publishDate !== '' && $publishDate !== $existingPubDate;
+                    $dateChanged = $publishDate !== $existingPubDate;
                     $urlChanged = $googleReviewUrl !== '' && $googleReviewUrl !== (string) $matched->google_review_url;
-                    $respDateChanged = $hasOwnerResponse && $tanggalRespon !== null && $tanggalRespon !== $existingRespDate;
+                    $respDateChanged = $hasOwnerResponse && $tanggalRespon !== $existingRespDate;
 
                     if ($starChanged || $responChanged || $textChanged || $replyChanged || $dateChanged || $urlChanged || $respDateChanged) {
                         $toUpdate[] = [
@@ -272,20 +261,64 @@ class ReviewExcelService
                             'star_rate' => $starRate,
                             'review' => $reviewText !== '' ? $reviewText : $matched->review,
                             'respon_from_owner' => $hasOwnerResponse ? 1 : 0,
-                            'tanggal_respon' => $hasOwnerResponse ? ($tanggalRespon ?: $matched->tanggal_respon) : null,
+                            'tanggal_respon' => $hasOwnerResponse ? $tanggalRespon : null,
                             'respon' => $hasOwnerResponse ? ($responText !== '' ? $responText : $matched->respon) : null,
                             'google_review_url' => $googleReviewUrl !== '' ? $googleReviewUrl : $matched->google_review_url,
                         ];
 
                         // Update in-memory copy so subsequent lines within the file see the latest state
                         $matched->nama_reviewer = $namaReviewer;
-                        $matched->tanggal_publish_review = $publishDate;
+                        $matched->tanggal_publish_review = Carbon::parse($publishDate);
                         $matched->star_rate = $starRate;
                         $matched->review = $reviewText !== '' ? $reviewText : $matched->review;
                         $matched->respon_from_owner = $hasOwnerResponse;
-                        $matched->tanggal_respon = $hasOwnerResponse ? ($tanggalRespon ?: $matched->tanggal_respon) : null;
+                        $matched->tanggal_respon = $hasOwnerResponse ? Carbon::parse((string) $tanggalRespon) : null;
                         $matched->respon = $hasOwnerResponse ? ($responText !== '' ? $responText : $matched->respon) : null;
                         $matched->google_review_url = $googleReviewUrl !== '' ? $googleReviewUrl : $matched->google_review_url;
+
+                        if ($googleReviewUrl !== '') {
+                            $existingByUrl[$dId][$googleReviewUrl] = $matched;
+                            unset($existingByNameDateNoUrl[$dId][$nameDateKey]);
+                        }
+                    }
+
+                    $updated++;
+                    $affectedDealerIds[$dId] = true;
+                } elseif (isset($matched->insertIndex) && isset($toInsert[(int) $matched->insertIndex])) {
+                    $insertIndex = (int) $matched->insertIndex;
+                    $queued = $toInsert[$insertIndex];
+
+                    $starChanged = abs((float) $queued['star_rate'] - $starRate) > 0.01;
+                    $responChanged = (bool) $queued['respon_from_owner'] !== $hasOwnerResponse;
+                    $textChanged = $reviewText !== '' && $reviewText !== (string) ($queued['review'] ?? '');
+                    $replyChanged = $hasOwnerResponse && $responText !== '' && $responText !== (string) ($queued['respon'] ?? '');
+                    $dateChanged = $publishDate !== (string) $queued['tanggal_publish_review'];
+                    $urlChanged = $googleReviewUrl !== '' && $googleReviewUrl !== (string) ($queued['google_review_url'] ?? '');
+                    $respDateChanged = $hasOwnerResponse && $tanggalRespon !== (string) ($queued['tanggal_respon'] ?? '');
+
+                    if ($starChanged || $responChanged || $textChanged || $replyChanged || $dateChanged || $urlChanged || $respDateChanged) {
+                        $toInsert[$insertIndex]['nama_reviewer'] = $namaReviewer;
+                        $toInsert[$insertIndex]['tanggal_publish_review'] = $publishDate;
+                        $toInsert[$insertIndex]['star_rate'] = $starRate;
+                        $toInsert[$insertIndex]['review'] = $reviewText !== '' ? $reviewText : $queued['review'];
+                        $toInsert[$insertIndex]['respon_from_owner'] = $hasOwnerResponse ? 1 : 0;
+                        $toInsert[$insertIndex]['tanggal_respon'] = $hasOwnerResponse ? $tanggalRespon : null;
+                        $toInsert[$insertIndex]['respon'] = $hasOwnerResponse ? ($responText !== '' ? $responText : $queued['respon']) : null;
+                        $toInsert[$insertIndex]['google_review_url'] = $googleReviewUrl !== '' ? $googleReviewUrl : $queued['google_review_url'];
+
+                        $matched->nama_reviewer = $toInsert[$insertIndex]['nama_reviewer'];
+                        $matched->tanggal_publish_review = $toInsert[$insertIndex]['tanggal_publish_review'];
+                        $matched->star_rate = $toInsert[$insertIndex]['star_rate'];
+                        $matched->review = $toInsert[$insertIndex]['review'];
+                        $matched->respon_from_owner = $toInsert[$insertIndex]['respon_from_owner'];
+                        $matched->tanggal_respon = $toInsert[$insertIndex]['tanggal_respon'];
+                        $matched->respon = $toInsert[$insertIndex]['respon'];
+                        $matched->google_review_url = $toInsert[$insertIndex]['google_review_url'];
+
+                        if ($googleReviewUrl !== '') {
+                            $existingByUrl[$dId][$googleReviewUrl] = $matched;
+                            unset($existingByNameDateNoUrl[$dId][$nameDateKey]);
+                        }
                     }
 
                     $updated++;
@@ -307,24 +340,22 @@ class ReviewExcelService
                 ];
 
                 $toInsert[] = $newRec;
+                $insertIndex = count($toInsert) - 1;
                 $imported++;
                 $affectedDealerIds[$dId] = true;
 
-                // Register into in-memory maps to prevent duplicate inserts within the same spreadsheet
+                // Register into in-memory maps to update/deduplicate genuine duplicates within the same file
                 $mockObj = (object) $newRec;
-                $mockObj->id = -1;
+                $mockObj->id = null;
+                $mockObj->insertIndex = $insertIndex;
 
                 if ($googleReviewUrl !== '') {
                     $existingByUrl[$dId][$googleReviewUrl] = $mockObj;
-                }
-                if (! $isAnonymous) {
-                    $existingByNameDate[$dId][$cleanName.'|'.$publishDate] = $mockObj;
-                    if (! isset($existingByName[$dId][$cleanName])) {
-                        $existingByName[$dId][$cleanName] = $mockObj;
-                    }
-                }
-                if ($reviewText !== '' && mb_strlen($reviewText) >= 8) {
-                    $existingByTextHash[$dId][md5($reviewText)] = $mockObj;
+                } elseif (! $isAnonymous) {
+                    $existingByNameDateNoUrl[$dId][$nameDateKey] = $mockObj;
+                    $existingByNameDate[$dId][$nameDateKey] = $mockObj;
+                } elseif ($reviewText !== '') {
+                    $existingByAnonDateText[$dId][$publishDate.'|'.md5($reviewText)] = $mockObj;
                 }
             }
         }
@@ -375,6 +406,7 @@ class ReviewExcelService
         return [
             'imported' => $imported,
             'updated' => $updated,
+            'skipped' => $skipped,
             'total' => $imported + $updated,
             'errors' => $errors,
         ];

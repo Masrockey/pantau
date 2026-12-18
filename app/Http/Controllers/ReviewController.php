@@ -665,6 +665,9 @@ class ReviewController extends Controller
             if ($result['updated'] > 0) {
                 $message .= ", {$result['updated']} data diperbarui otomatis";
             }
+            if ($result['skipped'] > 0) {
+                $message .= ", {$result['skipped']} data duplikat dilewati";
+            }
             $message .= '.';
 
             if (! empty($result['errors'])) {
